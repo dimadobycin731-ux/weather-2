@@ -1,0 +1,20 @@
+{
+  "tornado_loop": {
+    "subtitle": "subtitles.realweather.tornado",
+    "sounds": [
+      {
+        "name": "realweather:tornado_loop",
+        "attenuation_distance": 40
+      }
+    ]
+  },
+  "siren": {
+    "subtitle": "subtitles.realweather.siren",
+    "sounds": [
+      {
+        "name": "realweather:siren",
+        "attenuation_distance": 150
+      }
+    ]
+  }
+}
