@@ -1,0 +1,95 @@
+name: Build mods
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+# needed so the workflow can publish a Release with the finished .jar files
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show repository layout (for diagnostics)
+        run: |
+          echo "Files in the repository (3 levels deep):"
+          find . -maxdepth 3 -not -path './.git' -not -path './.git/*' | sort | head -100
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: 8.1.1
+
+      - name: Build every mod found in the repository
+        run: |
+          mapfile -t PROJECTS < <(find . -type f -name build.gradle -not -path '*/build/*' -not -path './.git/*' -exec dirname {} \;)
+          if [ ${#PROJECTS[@]} -eq 0 ]; then
+            echo "::error::No build.gradle found in the repository. Extract the zip first and upload the mod folders (with build.gradle and src inside) - not the zip itself."
+            exit 1
+          fi
+          mkdir -p "$GITHUB_WORKSPACE/_logs"
+          failed=0
+          for dir in "${PROJECTS[@]}"; do
+            name=$(echo "$dir" | sed 's#^\./##; s#[/.]#_#g')
+            log="$GITHUB_WORKSPACE/_logs/${name}.log"
+            echo "::group::Building $dir"
+            ( cd "$dir" && gradle build --no-daemon --console=plain > "$log" 2>&1 )
+            status=$?
+            cat "$log"
+            echo "::endgroup::"
+            if [ $status -ne 0 ]; then
+              failed=1
+              echo "::error::Build FAILED in $dir (details below and in the 'build-logs' artifact)"
+              {
+                echo "### Build FAILED in \`$dir\`"
+                echo '```'
+                grep -n -E "error:|What went wrong|Execution failed|Could not |Compilation failed" -A2 "$log" | head -150
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+              grep -E "error:" "$log" | head -40 | sed 's/%/%25/g' | while IFS= read -r line; do echo "::error::$line"; done
+            fi
+          done
+          exit $failed
+
+      - name: Keep only the real mod jars
+        if: always()
+        run: |
+          find . -path '*/build/libs/*' \( -name '*-sources.jar' -o -name '*-javadoc.jar' \) -delete
+          echo "Jars produced:"
+          find . -path '*/build/libs/*.jar' | sort
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: _logs/*.log
+          if-no-files-found: ignore
+
+      - name: Upload jars (backup, as a zip artifact)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mods-jar
+          path: "**/build/libs/*.jar"
+          if-no-files-found: warn
+
+      - name: Publish a Release with the finished .jar files
+        if: ${{ always() && hashFiles('**/build/libs/*.jar') != '' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Mods - latest build
+          body: |
+            Download the `.jar` file(s) below and put them into the `mods` folder of Minecraft **Forge 1.20.1**.
+            In TLauncher: choose the version "Forge 1.20.1", launch it once, press "Open folder", open `mods`, drop the `.jar` there.
+          files: "**/build/libs/*.jar"
+          fail_on_unmatched_files: false
